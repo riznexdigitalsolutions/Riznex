@@ -11,7 +11,7 @@ import DateFilter, { defaultDateFilter } from '@/components/DateFilter'
 import MultiPlatformFilter from '@/components/MultiPlatformFilter'
 import ActiveFilters from '@/components/ActiveFilters'
 import OffersCampaignView from '@/components/OffersCampaignView'
-import { WeeklySalesOrdersChart, renderWeeklyXAxisTick, renderProfitBarLabel } from '@/components/WeeklyCharts'
+import { WeeklySalesOrdersChart, HenleyNetProfitChart } from '@/components/WeeklyCharts'
 
 const PLATFORM_LABELS: Record<string, string> = {
   just_eat: 'Just Eat', uber_eats: 'Uber Eats', deliveroo: 'Deliveroo', walk_in: 'Walk-in', cash: 'Cash', mobile_app: 'Mobile App'
@@ -179,47 +179,110 @@ export function HenleyDashboard({ is2025 = false }: { is2025?: boolean }) {
     displayWeeklyData.unshift({ name: '-', label: '-', sales: 0, orders: 0, suppliers: 0 });
   }
 
-  // 2. Group by Month (aligned with Sunday weekEnd to match Overview cards & DateFilter)
+  // 2. Group by Month (aligned with UTC Sunday weekEnd to match Overview cards & DateFilter)
   const monthlyMap: any = {};
-  rawSales.forEach((s: any) => {
-    let d = new Date();
-    if (s.weekEnd) d = new Date(s.weekEnd);
-    else if (s.date) d = new Date(s.date);
-    else if (s.weekStart) d = new Date(s.weekStart);
+  const ensureMonthEntry = (rawDate: any) => {
+    let d = rawDate ? new Date(rawDate) : new Date();
     if (isNaN(d.getTime())) d = new Date();
-    const mStr = d.toLocaleString('en-GB', { month: 'short', year: 'numeric' });
-    const monthDate = new Date(d.getFullYear(), d.getMonth(), 1);
-    if (!monthlyMap[mStr]) monthlyMap[mStr] = { name: mStr, sales: 0, orders: 0, suppliers: 0, date: monthDate };
-    monthlyMap[mStr].sales += (Number(s.grossSales) || 0);
-    monthlyMap[mStr].orders += (Number(s.totalOrders) || 0);
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth();
+    const key = `${year}-${String(month + 1).padStart(2, '0')}`;
+    if (!monthlyMap[key]) {
+      const mStr = d.toLocaleString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+      monthlyMap[key] = {
+        name: mStr,
+        date: new Date(Date.UTC(year, month, 1)),
+        sales: 0,
+        netSales: 0,
+        orders: 0,
+        suppliers: 0,
+        tastyNetSales: 0,
+        herbiesNetSales: 0,
+        tastyExp: 0,
+        herbiesExp: 0,
+        tastySupp: 0,
+        herbiesSupp: 0,
+        totalExp: 0,
+        wages: 0,
+      };
+    }
+    return monthlyMap[key];
+  };
+
+  rawSales.forEach((s: any) => {
+    const m = ensureMonthEntry(s.weekEnd || s.date || s.weekStart);
+    const gross = Number(s.grossSales) || 0;
+    const net = Number(s.netPaid) || 0;
+    m.sales += gross;
+    m.netSales += net;
+    m.orders += Number(s.totalOrders) || 0;
+    if (s.store?.includes('Tasty') || s.platform?.includes('Tasty')) {
+      m.tastyNetSales += net;
+    } else {
+      m.herbiesNetSales += net;
+    }
   });
   rawSuppliers.forEach((s: any) => {
-    let d = new Date();
-    if (s.invoiceDate) d = new Date(s.invoiceDate);
-    if (isNaN(d.getTime())) d = new Date();
-    const mStr = d.toLocaleString('en-GB', { month: 'short', year: 'numeric' });
-    const monthDate = new Date(d.getFullYear(), d.getMonth(), 1);
-    if (!monthlyMap[mStr]) monthlyMap[mStr] = { name: mStr, sales: 0, orders: 0, suppliers: 0, date: monthDate };
-    monthlyMap[mStr].suppliers += (Number(s.amount) || 0);
+    const m = ensureMonthEntry(s.invoiceDate);
+    const amt = Number(s.amount) || 0;
+    m.suppliers += amt;
+    const f = s.supplier?.franchise || 'Combined';
+    if (f === 'Tasty Bun') m.tastySupp += amt;
+    else if (f === 'Herbies Pizza') m.herbiesSupp += amt;
+    else { m.tastySupp += amt * 0.5; m.herbiesSupp += amt * 0.5; }
+  });
+  (r?.expenses?.items || []).forEach((e: any) => {
+    const m = ensureMonthEntry(e.date);
+    const amt = Number(e.amount) || 0;
+    m.totalExp += amt;
+    const st = (e.store || '').toLowerCase();
+    if (st.includes('tasty')) m.tastyExp += amt;
+    else if (st.includes('herbies')) m.herbiesExp += amt;
+    else { m.tastyExp += amt * 0.5; m.herbiesExp += amt * 0.5; }
+  });
+  (r?.expenses?.wages || []).forEach((wg: any) => {
+    const m = ensureMonthEntry(wg.weekEnd);
+    m.wages += Number(wg.amount) || 0;
   });
 
-  const realMonthlyData = Object.values(monthlyMap).sort((a: any, b: any) => a.date.getTime() - b.date.getTime()).map((m: any) => ({
-    name: m.name,
-    sales: Number((m.sales).toFixed(2)) || 0,
-    orders: Math.round(m.orders) || 0,
-    suppliers: Number((m.suppliers).toFixed(2)) || 0
-  }));
+  const realMonthlyData = Object.values(monthlyMap)
+    .filter((m: any) => m.sales > 0 || m.orders > 0)
+    .sort((a: any, b: any) => a.date.getTime() - b.date.getTime())
+    .map((m: any) => {
+      let tastyBunProfit = 0;
+      let herbiesProfit = 0;
+      if (store === 'Herbies Pizza') {
+        herbiesProfit = Number((m.netSales - m.totalExp - m.suppliers - m.wages).toFixed(2));
+      } else if (store === 'Tasty Bun') {
+        tastyBunProfit = Number((m.netSales - m.totalExp - m.suppliers).toFixed(2));
+      } else {
+        tastyBunProfit = Number((m.tastyNetSales - m.tastyExp - m.tastySupp).toFixed(2));
+        herbiesProfit = Number((m.herbiesNetSales - m.herbiesExp - m.herbiesSupp - m.wages).toFixed(2));
+      }
+      const totalProfit = Number((tastyBunProfit + herbiesProfit).toFixed(2));
+      return {
+        name: m.name,
+        sales: Number((m.sales).toFixed(2)) || 0,
+        netSales: Number((m.netSales).toFixed(2)) || 0,
+        orders: Math.round(m.orders) || 0,
+        suppliers: Number((m.suppliers).toFixed(2)) || 0,
+        herbiesProfit,
+        tastyBunProfit,
+        totalProfit,
+        profit: totalProfit,
+      };
+    });
   
   let displayMonthlyData = realMonthlyData.slice(-4);
   if (displayMonthlyData.length === 0) {
     displayMonthlyData = [
-      { name: 'Month 1', sales: 0, orders: 0, suppliers: 0 },
-      { name: 'Month 2', sales: 0, orders: 0, suppliers: 0 },
-      { name: 'Month 3', sales: 0, orders: 0, suppliers: 0 },
-      { name: 'Month 4', sales: 0, orders: 0, suppliers: 0 }
+      { name: 'Month 1', sales: 0, netSales: 0, orders: 0, suppliers: 0, herbiesProfit: 0, tastyBunProfit: 0, totalProfit: 0, profit: 0 },
+      { name: 'Month 2', sales: 0, netSales: 0, orders: 0, suppliers: 0, herbiesProfit: 0, tastyBunProfit: 0, totalProfit: 0, profit: 0 },
+      { name: 'Month 3', sales: 0, netSales: 0, orders: 0, suppliers: 0, herbiesProfit: 0, tastyBunProfit: 0, totalProfit: 0, profit: 0 },
+      { name: 'Month 4', sales: 0, netSales: 0, orders: 0, suppliers: 0, herbiesProfit: 0, tastyBunProfit: 0, totalProfit: 0, profit: 0 }
     ];
   } else while (displayMonthlyData.length < 4) {
-    displayMonthlyData.unshift({ name: '-', sales: 0, orders: 0, suppliers: 0 });
+    displayMonthlyData.unshift({ name: '-', sales: 0, netSales: 0, orders: 0, suppliers: 0, herbiesProfit: 0, tastyBunProfit: 0, totalProfit: 0, profit: 0 });
   }
 
 
@@ -1287,109 +1350,7 @@ export function HenleyDashboard({ is2025 = false }: { is2025?: boolean }) {
 
 
               {/* 2. Weekly Net Profit Chart */}
-              <div className="bg-gradient-to-r from-black/[0.04] dark:from-white/[0.04] via-[#E5B869]/10 to-black/[0.04] dark:to-white/[0.04] border border-[#E5B869]/30 shadow-xl shadow-black/40 dark:shadow-none rounded-xl p-4 sm:p-6 shadow-xl h-[460px] sm:h-[510px] flex flex-col w-full mb-8">
-                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6">
-                  <h2 className="text-slate-900 dark:text-white font-bold uppercase tracking-wide text-xs sm:text-sm flex items-center">
-                    <span className="text-slate-900 dark:text-white mr-2">2.</span>WEEKLY NET PROFIT
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs sm:text-[13px] font-bold">
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-[#ef4444]"></span> 
-                      <span className="text-slate-600 dark:text-slate-300">Herbies Pizza (£)</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-[#f59e0b]"></span> 
-                      <span className="text-slate-600 dark:text-slate-300">Tasty Bun (£)</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-[#10b981]"></span> 
-                      <span className="text-slate-600 dark:text-slate-300">Total Net Profit (£)</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex-1 min-h-0 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={curr6Stats.weeklyData} margin={{ top: 25, right: isMobile ? -10 : 0, left: isMobile ? -20 : 0, bottom: 40 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1f2947" vertical={false} />
-                        <ReferenceLine y={0} stroke="#475569" strokeWidth={1.5} strokeDasharray="3 3" />
-                        <XAxis 
-                          dataKey="name" 
-                          stroke="#64748b" 
-                          tick={renderWeeklyXAxisTick(curr6Stats.weeklyData, isMobile)}
-                          tickMargin={12} 
-                          axisLine={false} 
-                          tickLine={false} 
-                        />
-                        <YAxis 
-                          stroke="#64748b" 
-                          tick={{ fill: "#94a3b8", fontSize: isMobile ? 10 : 12 }} 
-                          axisLine={false} 
-                          tickLine={false} 
-                          padding={{ top: 20, bottom: 24 }}
-                          tickFormatter={(v: any) => (v < 0 ? '-£' : '£') + (Math.abs(v) >= 1000 ? (Math.abs(v)/1000).toFixed(0) + 'k' : Math.abs(v))} 
-                          dx={-5}
-                        />
-                        <Tooltip 
-                          cursor={{ fill: '#1e293b' }} 
-                          content={({ active, payload }: any) => {
-                            if (!active || !payload || !payload.length) return null;
-                            const d = payload[0]?.payload;
-                            if (!d) return null;
-                            return (
-                              <div className="bg-[#0a0c14] border border-[#1f2947] rounded-xl p-3 shadow-2xl text-xs sm:text-sm min-w-[215px]">
-                                <div className="font-bold text-white mb-0.5">{d.name}</div>
-                                <div className="text-slate-400 text-[11px] mb-2.5">{d.dateRange}</div>
-                                <div className="flex items-center justify-between gap-4 py-1">
-                                  <div className="flex items-center gap-2">
-                                    <span className="w-2.5 h-2.5 rounded-full bg-[#ef4444]"></span>
-                                    <span className="text-slate-300 font-medium">Herbies Pizza:</span>
-                                  </div>
-                                  <span className={`font-bold ${d.herbiesProfit >= 0 ? 'text-rose-400' : 'text-red-400'}`}>
-                                    {gbp(d.herbiesProfit)}
-                                  </span>
-                                </div>
-                                <div className="flex items-center justify-between gap-4 py-1">
-                                  <div className="flex items-center gap-2">
-                                    <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b]"></span>
-                                    <span className="text-slate-300 font-medium">Tasty Bun:</span>
-                                  </div>
-                                  <span className={`font-bold ${d.tastyBunProfit >= 0 ? 'text-amber-400' : 'text-red-400'}`}>
-                                    {gbp(d.tastyBunProfit)}
-                                  </span>
-                                </div>
-                                <div className="border-t border-slate-800 my-2 pt-2 flex items-center justify-between gap-4">
-                                  <div className="flex items-center gap-2">
-                                    <span className="w-2.5 h-2.5 rounded-full bg-[#10b981]"></span>
-                                    <span className="text-slate-300 font-bold uppercase text-[11px]">Total Net Profit:</span>
-                                  </div>
-                                  <span className={`font-black ${d.totalProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                    {gbp(d.totalProfit)}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          }}
-                        />
-                        
-                        <Bar dataKey="herbiesProfit" name="Herbies Pizza" fill="#ef4444" radius={[4, 4, 0, 0]} maxBarSize={38}>
-                          {!isMobile && (
-                            <LabelList dataKey="herbiesProfit" content={renderProfitBarLabel('#ef4444')} />
-                          )}
-                        </Bar>
-                        <Bar dataKey="tastyBunProfit" name="Tasty Bun" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={38}>
-                          {!isMobile && (
-                            <LabelList dataKey="tastyBunProfit" content={renderProfitBarLabel('#f59e0b')} />
-                          )}
-                        </Bar>
-                        <Bar dataKey="totalProfit" name="Total Net Profit" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={38}>
-                          {!isMobile && (
-                            <LabelList dataKey="totalProfit" content={renderProfitBarLabel('#10b981')} />
-                          )}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                </div>
-              </div>
+              <HenleyNetProfitChart data={curr6Stats.weeklyData} isMobile={isMobile} title="WEEKLY NET PROFIT" />
                 {/* 3 Bottom Widgets */}
                 <div className="flex flex-col gap-6 w-full mb-8">
                   {/* Top Row: 2 Pies */}
@@ -1518,69 +1479,11 @@ export function HenleyDashboard({ is2025 = false }: { is2025?: boolean }) {
             {displayMonthlyData.length > 0 ? (
             <div className="w-full mt-2">
 
-              {/* Main Chart (Dark Theme) */}
-              <div className="bg-gradient-to-r from-black/[0.04] dark:from-white/[0.04] via-[#E5B869]/10 to-black/[0.04] dark:to-white/[0.04] border border-[#E5B869]/30 shadow-xl shadow-black/40 dark:shadow-none rounded-xl p-4 sm:p-6 shadow-xl h-[450px] sm:h-[500px] flex flex-col w-full mb-8">
-                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6">
-                  <h2 className="text-slate-900 dark:text-white font-bold uppercase tracking-wide text-xs sm:text-sm">
-                    <span className="text-slate-900 dark:text-white mr-2">1.</span>MONTHLY SALES & ORDERS
-                  </h2>
-                  <div className="flex items-center gap-4 sm:gap-6 text-xs sm:text-[13px] font-bold">
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-[#3b82f6]"></span> 
-                      <span className="text-slate-600 dark:text-slate-300">Sales (£)</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full bg-[#f97316]"></span> 
-                      <span className="text-slate-600 dark:text-slate-300">Orders</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex-1 min-h-0 w-full overflow-x-auto">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={displayMonthlyData} margin={{ top: 20, right: isMobile ? -10 : 0, left: isMobile ? -20 : 0, bottom: 20 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1f2947" vertical={false} />
-                      <XAxis 
-                        dataKey="name" 
-                        stroke="#64748b" 
-                        tick={{ fill: '#94a3b8', fontSize: isMobile ? 10 : 12, fontWeight: 'bold' }} 
-                        tickMargin={12} 
-                        axisLine={false} 
-                        tickLine={false} 
-                      />
-                      <YAxis 
-                        yAxisId="left" 
-                        stroke="#64748b" 
-                        tick={{ fill: '#94a3b8', fontSize: isMobile ? 10 : 12 }} 
-                        axisLine={false} 
-                        tickLine={false} 
-                        tickFormatter={(v: any) => '£' + (v >= 1000 ? (v/1000).toFixed(0) + 'k' : v)} 
-                        dx={-5}
-                      />
-                      <YAxis 
-                        yAxisId="right" 
-                        orientation="right" 
-                        stroke="#64748b" 
-                        tick={{ fill: '#94a3b8', fontSize: isMobile ? 10 : 12 }} 
-                        axisLine={false} 
-                        tickLine={false} 
-                        dx={5}
-                      />
-                      <Tooltip cursor={{ fill: '#1e293b' }} itemStyle={{ color: '#fff' }} contentStyle={{ backgroundColor: '#0a0c14', borderColor: '#1f2947', borderRadius: '8px', color: '#fff' }} formatter={(v: any, name: string) => name === 'sales' ? gbp(v as number) : v} />
-                      
-                      <Bar yAxisId="left" dataKey="sales" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={60}>
-                        {!isMobile && (
-                          <LabelList dataKey="sales" position="top" fill="#3b82f6" fontSize={12} fontWeight="bold" formatter={(v: any) => gbp(v as number)} offset={8} />
-                        )}
-                      </Bar>
-                      <Bar yAxisId="right" dataKey="orders" fill="#f97316" radius={[4, 4, 0, 0]} maxBarSize={60}>
-                        {!isMobile && (
-                          <LabelList dataKey="orders" position="top" fill="#f97316" fontSize={12} fontWeight="bold" offset={8} />
-                        )}
-                      </Bar>
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
+              {/* 1. Monthly Sales & Orders */}
+              <WeeklySalesOrdersChart data={displayMonthlyData} isMobile={isMobile} title="MONTHLY SALES & ORDERS" />
+
+              {/* 2. Monthly Net Profit */}
+              <HenleyNetProfitChart data={displayMonthlyData} isMobile={isMobile} title="MONTHLY NET PROFIT" />
 
               {/* 3 Bottom Widgets */}
               <div className="flex flex-col gap-6 w-full mb-8">

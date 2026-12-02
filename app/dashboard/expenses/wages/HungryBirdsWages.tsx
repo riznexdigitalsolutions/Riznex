@@ -1,9 +1,10 @@
 'use client'
 import { useState, useEffect, useCallback } from 'react'
 import { useSession } from 'next-auth/react'
-import { gbp, fmtDate, fmtDateInput } from '@/lib/utils'
+import { gbp, fmtDate, fmtDateInput, snapToSunday } from '@/lib/utils'
 import DateFilter, { defaultDateFilter } from '@/components/DateFilter'
 import ActiveFilters from '@/components/ActiveFilters'
+import { AddStaffModal } from '@/components/AddStaffModal'
 
 interface StaffWage {
   id: string; staffId: string; amount: number; weekEnd: string; store: string;
@@ -13,11 +14,13 @@ interface StaffWage {
 export function HungryBirdsWages({ is2025 = false }: { is2025?: boolean }) {
   const { data: session } = useSession()
   const isAdmin = session?.user?.role === 'admin'
+  const activeClientId = session?.user?.role === 'admin' ? 'client-1' : (session?.user?.clientId || 'client-1')
   const [wages, setWages] = useState<StaffWage[]>([])
   const [staffList, setStaffList] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ staffId: '', hours: '', amount: '', weekEnd: fmtDateInput(new Date()), store: 'Hungry Birds' })
+  const [showAddStaff, setShowAddStaff] = useState(false)
+  const [form, setForm] = useState({ staffId: '', hours: '', amount: '', weekEnd: snapToSunday(fmtDateInput(new Date())), store: 'Hungry Birds' })
   const [editId, setEditId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [filter, setFilter] = useState(defaultDateFilter())
@@ -59,7 +62,8 @@ export function HungryBirdsWages({ is2025 = false }: { is2025?: boolean }) {
       }
     }
     setSaving(true)
-    const body: any = { ...form, amount: parseFloat(form.amount) || 0 }
+    const snappedWeekEnd = snapToSunday(form.weekEnd)
+    const body: any = { ...form, weekEnd: `${snappedWeekEnd}T23:59:59.999Z`, amount: parseFloat(form.amount) || 0 }
     const clientId = session?.user?.role === 'admin' ? 'client-1' : session?.user?.clientId
     if (clientId) body.clientId = clientId
     const url = editId ? `/api/staff/wages/${editId}` : '/api/staff/wages'
@@ -68,7 +72,7 @@ export function HungryBirdsWages({ is2025 = false }: { is2025?: boolean }) {
     setSaving(false)
     setShowForm(false)
     setEditId(null)
-    setForm({ staffId: '', hours: '', amount: '', weekEnd: fmtDateInput(new Date()), store: 'Hungry Birds' })
+    setForm({ staffId: '', hours: '', amount: '', weekEnd: snapToSunday(fmtDateInput(new Date())), store: 'Hungry Birds' })
     fetchData()
   }
 
@@ -113,9 +117,14 @@ export function HungryBirdsWages({ is2025 = false }: { is2025?: boolean }) {
               </button>
             )}
             {isAdmin && (
-              <button onClick={() => { setShowForm(true); setEditId(null); setForm({ staffId: staffList[0]?.id || '', hours: '', amount: '', weekEnd: fmtDateInput(new Date()), store: 'Hungry Birds' }) }} className="flex items-center gap-2 bg-gradient-to-r from-blue-500 to-purple-600 text-slate-900 dark:text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-lg shadow-blue-500/20 hover:opacity-90 transition">
-                + Add Wage
-              </button>
+              <>
+                <button onClick={() => setShowAddStaff(true)} className="flex items-center gap-2 bg-gradient-to-r from-amber-500 to-orange-500 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-lg shadow-amber-500/20 hover:opacity-90 transition cursor-pointer">
+                  + Add Staff
+                </button>
+                <button onClick={() => { setShowForm(true); setEditId(null); setForm({ staffId: staffList[0]?.id || '', hours: '', amount: '', weekEnd: snapToSunday(fmtDateInput(new Date())), store: 'Hungry Birds' }) }} className="flex items-center gap-2 bg-gradient-to-r from-blue-500 to-purple-600 text-slate-900 dark:text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-lg shadow-blue-500/20 hover:opacity-90 transition cursor-pointer">
+                  + Add Wage
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -204,12 +213,24 @@ export function HungryBirdsWages({ is2025 = false }: { is2025?: boolean }) {
             <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-5">{editId ? 'Edit' : 'Add'} Wage Record</h2>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Staff Member</label>
-                <select value={form.staffId} onChange={e => setForm(f => ({ ...f, staffId: e.target.value, hours: '', amount: '' }))} className="w-full bg-[#161b2c] border border-slate-200 dark:border-[#1f2947] text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Staff Member</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddStaff(true)}
+                    className="text-[11px] font-bold text-amber-500 hover:underline cursor-pointer"
+                  >
+                    + New Staff
+                  </button>
+                </div>
+                <select value={form.staffId} onChange={e => {
+                  const chosen = staffList.find(s => s.id === e.target.value)
+                  setForm(f => ({ ...f, staffId: e.target.value, hours: '', amount: chosen?.hourlyRate == null && chosen?.weeklyWage ? String(chosen.weeklyWage) : '' }))
+                }} className="w-full bg-[#161b2c] border border-slate-200 dark:border-[#1f2947] text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500">
                   <option value="" disabled>Select Staff</option>
                   {uniqueStaffList.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
-                {uniqueStaffList.length === 0 && <p className="text-xs text-slate-900 dark:text-white mt-1">No staff members found in system. Please add them first.</p>}
+                {uniqueStaffList.length === 0 && <p className="text-xs text-slate-900 dark:text-white mt-1">No staff members found. Click &quot;+ New Staff&quot; above!</p>}
               </div>
 
               {isHourly && (
@@ -227,7 +248,7 @@ export function HungryBirdsWages({ is2025 = false }: { is2025?: boolean }) {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Week Ending Date (Sunday)</label>
-                <input type="date" value={form.weekEnd} onChange={e => setForm(f => ({ ...f, weekEnd: e.target.value }))} className="w-full bg-[#161b2c] border border-slate-200 dark:border-[#1f2947] text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500" />
+                <input type="date" value={form.weekEnd} onChange={e => setForm(f => ({ ...f, weekEnd: snapToSunday(e.target.value) }))} className="w-full bg-[#161b2c] border border-slate-200 dark:border-[#1f2947] text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500" />
               </div>
             </div>
             <div className="flex gap-3 mt-6">
@@ -239,6 +260,22 @@ export function HungryBirdsWages({ is2025 = false }: { is2025?: boolean }) {
           </div>
         </div>
       )}
+
+      <AddStaffModal
+        open={showAddStaff}
+        onClose={() => setShowAddStaff(false)}
+        clientId={activeClientId}
+        defaultStore="Hungry Birds"
+        onCreated={(staff) => {
+          fetchData()
+          setForm(f => ({
+            ...f,
+            staffId: staff.id,
+            hours: '',
+            amount: staff.hourlyRate == null && staff.weeklyWage ? String(staff.weeklyWage) : '',
+          }))
+        }}
+      />
     </div>
   )
 }

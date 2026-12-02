@@ -2,37 +2,26 @@
 'use client'
 import { useState, useEffect, useCallback } from 'react'
 import { useSession } from 'next-auth/react'
-import { gbp, fmtDate, fmtDateInput, getWeekStart, getWeekEnd } from '@/lib/utils'
+import { gbp, fmtDate, fmtDateInput, getWeekStart, getWeekEnd, snapToSunday } from '@/lib/utils'
 import DateFilter, { defaultDateFilter } from '@/components/DateFilter'
 import ActiveFilters from '@/components/ActiveFilters'
+import { AddStaffModal } from '@/components/AddStaffModal'
 
 interface StaffWage {
   id: string; staffId: string; amount: number; weekEnd: string; store: string;
   staff?: { name: string }
 }
 
-function snapToSunday(dateStr: string): string {
-  if (!dateStr) return dateStr
-  const parts = dateStr.split('-')
-  if (parts.length !== 3) return dateStr
-  const y = parseInt(parts[0], 10)
-  const m = parseInt(parts[1], 10) - 1
-  const d = parseInt(parts[2], 10)
-  const dateObj = new Date(Date.UTC(y, m, d, 12, 0, 0))
-  const day = dateObj.getUTCDay()
-  if (day === 0) return dateStr
-  const daysToAdd = 7 - day
-  dateObj.setUTCDate(dateObj.getUTCDate() + daysToAdd)
-  return dateObj.toISOString().slice(0, 10)
-}
-
 export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
   const { data: session } = useSession()
   const isAdmin = session?.user?.role === 'admin'
+  const activeClientId = session?.user?.role === 'admin' ? 'cmpv4dvik0000vdj089wl6zmf'
+    : (session?.user?.clientId || 'cmpv4dvik0000vdj089wl6zmf')
   const [wages, setWages] = useState<StaffWage[]>([])
   const [staffList, setStaffList] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
+  const [showAddStaff, setShowAddStaff] = useState(false)
   const [form, setForm] = useState({ staffId: '', hours: '', amount: '', weekEnd: snapToSunday(fmtDateInput(new Date())), store: 'Herbies Pizza' })
   const [editId, setEditId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -90,7 +79,8 @@ export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
       }
     }
     setSaving(true)
-    const body: any = { ...form, amount: parseFloat(form.amount) || 0 }
+    const snappedWeekEnd = snapToSunday(form.weekEnd)
+    const body: any = { ...form, weekEnd: `${snappedWeekEnd}T23:59:59.999Z`, amount: parseFloat(form.amount) || 0 }
     const clientId = session?.user?.role === 'admin' ? 'cmpv4dvik0000vdj089wl6zmf' : session?.user?.clientId
     if (clientId) body.clientId = clientId
     const url = editId ? `/api/staff/wages/${editId}` : '/api/staff/wages'
@@ -99,7 +89,7 @@ export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
     setSaving(false)
     setShowForm(false)
     setEditId(null)
-    setForm({ staffId: '', hours: '', amount: '', weekEnd: fmtDateInput(new Date()), store: 'Herbies Pizza' })
+    setForm({ staffId: '', hours: '', amount: '', weekEnd: snapToSunday(fmtDateInput(new Date())), store: 'Herbies Pizza' })
     loadData()
   }
 
@@ -228,7 +218,14 @@ export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
                 </button>
 
                 <button
-                  onClick={() => { setShowForm(true); setEditId(null); setForm({ staffId: staffList[0]?.id || '', hours: '', amount: '', weekEnd: fmtDateInput(new Date()), store: 'Herbies Pizza' }) }}
+                  onClick={() => setShowAddStaff(true)}
+                  className="bg-gradient-to-r from-amber-500 to-orange-500 text-white px-4 py-1.5 rounded-xl text-xs font-bold shadow-lg shadow-amber-500/20 hover:opacity-90 transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <span>+</span> Add Staff
+                </button>
+
+                <button
+                  onClick={() => { setShowForm(true); setEditId(null); setForm({ staffId: staffList[0]?.id || '', hours: '', amount: '', weekEnd: snapToSunday(fmtDateInput(new Date())), store: 'Herbies Pizza' }) }}
                   className="bg-gradient-to-r from-blue-500 to-purple-600 text-slate-900 dark:text-white px-4 py-1.5 rounded-xl text-xs font-bold shadow-lg shadow-blue-500/20 hover:opacity-90 transition cursor-pointer flex items-center gap-1.5"
                 >
                   <span>+</span> Add Wage
@@ -332,7 +329,7 @@ export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
                   <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{w.staff?.name || 'Unknown Staff'}</td>
                   <td className="px-4 py-3">
                     <span className="inline-block bg-slate-500/10 text-slate-500 dark:text-slate-400 border border-slate-500/20 px-2 py-0.5 rounded text-[10px] font-bold">
-                      Herbies Pizza
+                      {w.store || 'Herbies Pizza'}
                     </span>
                   </td>
                   <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">
@@ -343,7 +340,7 @@ export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1">
                         <button onClick={() => {
-                          setForm({ staffId: w.staffId, hours: '', amount: w.amount.toString(), weekEnd: w.weekEnd.split('T')[0], store: 'Herbies Pizza' })
+                          setForm({ staffId: w.staffId, hours: '', amount: w.amount.toString(), weekEnd: w.weekEnd.split('T')[0], store: w.store || 'Herbies Pizza' })
                           setEditId(w.id); setShowForm(true)
                         }} className="text-slate-900 dark:text-white hover:text-blue-300 p-1.5 rounded-lg hover:bg-blue-500/10 transition text-xs">Edit</button>
                         <button onClick={() => handleDelete(w.id)} className="text-red-400 hover:text-red-300 p-1.5 rounded-lg hover:bg-red-500/10 transition text-xs">Del</button>
@@ -364,13 +361,35 @@ export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
             <h2 className="text-xl font-black text-slate-900 dark:text-white mb-5 tracking-tight">{editId ? 'Edit' : 'Add'} Wage Record</h2>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Staff Member</label>
-                <select value={form.staffId} onChange={e => setForm(f => ({ ...f, staffId: e.target.value, hours: '', amount: '' }))}
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">Staff Member</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddStaff(true)}
+                    className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                  >
+                    + New Staff
+                  </button>
+                </div>
+                <select value={form.staffId} onChange={e => {
+                  const chosen = staffList.find(s => s.id === e.target.value)
+                  setForm(f => ({ ...f, staffId: e.target.value, hours: '', amount: chosen?.hourlyRate == null && chosen?.weeklyWage ? String(chosen.weeklyWage) : '' }))
+                }}
                   className="w-full bg-slate-50 dark:bg-[#161b2c] border border-slate-300 dark:border-[#1f2947] text-slate-900 dark:text-white font-medium rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50">
                   <option value="" disabled className="bg-white dark:bg-[#161b2c] text-slate-900 dark:text-white">Select Staff</option>
                   {uniqueStaffList.map(s => <option key={s.id} value={s.id} className="bg-white dark:bg-[#161b2c] text-slate-900 dark:text-white">{s.name}</option>)}
                 </select>
-                {uniqueStaffList.length === 0 && <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">No staff members found. Add staff first!</p>}
+                {uniqueStaffList.length === 0 && <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">No staff members found. Click &quot;+ New Staff&quot; above!</p>}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Store</label>
+                <select value={form.store} onChange={e => setForm(f => ({ ...f, store: e.target.value }))}
+                  className="w-full bg-slate-50 dark:bg-[#161b2c] border border-slate-300 dark:border-[#1f2947] text-slate-900 dark:text-white font-medium rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50">
+                  <option value="Herbies Pizza">Herbies Pizza</option>
+                  <option value="Tasty Bun">Tasty Bun</option>
+                  <option value="Combined">Combined</option>
+                </select>
               </div>
 
               {isHourly && (
@@ -453,6 +472,23 @@ export function HenleyWages({ is2025 = false }: { is2025?: boolean }) {
           </div>
         </div>
       )}
+
+      <AddStaffModal
+        open={showAddStaff}
+        onClose={() => setShowAddStaff(false)}
+        clientId={activeClientId}
+        defaultStore="Herbies Pizza"
+        storeOptions={['Herbies Pizza', 'Tasty Bun', 'Combined']}
+        onCreated={(staff) => {
+          loadData()
+          setForm(f => ({
+            ...f,
+            staffId: staff.id,
+            hours: '',
+            amount: staff.hourlyRate == null && staff.weeklyWage ? String(staff.weeklyWage) : '',
+          }))
+        }}
+      />
     </div>
   )
 }

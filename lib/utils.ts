@@ -22,6 +22,20 @@ export function fmtDateInput(date: Date): string {
   return date.toISOString().split('T')[0]
 }
 
+export function snapToSunday(dateStr: string): string {
+  if (!dateStr) return dateStr
+  const parts = dateStr.split('-')
+  if (parts.length !== 3) return dateStr
+  const y = parseInt(parts[0], 10)
+  const m = parseInt(parts[1], 10) - 1
+  const d = parseInt(parts[2], 10)
+  const dateObj = new Date(Date.UTC(y, m, d, 12, 0, 0))
+  const day = dateObj.getUTCDay()
+  if (day === 0) return dateStr
+  dateObj.setUTCDate(dateObj.getUTCDate() + (7 - day))
+  return dateObj.toISOString().slice(0, 10)
+}
+
 export function getWeekStart(date = new Date()): Date {
   const d = new Date(date)
   const day = d.getUTCDay()

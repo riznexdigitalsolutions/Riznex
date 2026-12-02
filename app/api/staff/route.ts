@@ -24,14 +24,32 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json()
   const clientId = session.user.role === 'admin' ? body.clientId : session.user.clientId
+  if (!clientId) return NextResponse.json({ error: 'Client ID required' }, { status: 400 })
+
+  const name = typeof body.name === 'string' ? body.name.trim() : ''
+  if (!name) return NextResponse.json({ error: 'Staff name is required' }, { status: 400 })
+
+  const existing = await prisma.staff.findFirst({
+    where: { clientId, name },
+  })
+  if (existing) {
+    return NextResponse.json({ error: `Staff member "${existing.name}" already exists.` }, { status: 409 })
+  }
+
+  const parsedHourly = body.hourlyRate !== undefined && body.hourlyRate !== null && body.hourlyRate !== ''
+    ? parseFloat(body.hourlyRate)
+    : null
+  const parsedWeekly = body.weeklyWage !== undefined && body.weeklyWage !== null && body.weeklyWage !== ''
+    ? parseFloat(body.weeklyWage)
+    : null
 
   const staffMember = await prisma.staff.create({
     data: {
       clientId,
-      name: body.name,
-      role: body.role ?? null,
-      hourlyRate: body.hourlyRate ?? null,
-      weeklyWage: body.weeklyWage ?? null,
+      name,
+      role: typeof body.role === 'string' && body.role.trim() ? body.role.trim() : null,
+      hourlyRate: parsedHourly !== null && !isNaN(parsedHourly) ? parsedHourly : null,
+      weeklyWage: parsedWeekly !== null && !isNaN(parsedWeekly) ? parsedWeekly : null,
     },
   })
   return NextResponse.json(staffMember, { status: 201 })

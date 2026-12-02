@@ -357,7 +357,7 @@ export function HungryBirdsDashboard() {
 
       const d = new Date(dateStr);
       const endD = new Date(d.getTime() + 7 * 86400000 - 1);
-      const formatD = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      const formatD = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
       const wExp = (r?.expenses?.items || []).filter((e: any) => {
         const ed = new Date(e.date);
@@ -378,8 +378,8 @@ export function HungryBirdsDashboard() {
       const mapKey = dateStr.split('T')[0];
       const wSuppliers = weeklyMap[mapKey]?.suppliers || 0;
 
-      const w1 = new Date(d.getFullYear(), 0, 4);
-      const isoWeek = 1 + Math.round(((d.getTime() - w1.getTime()) / 86400000 - 3 + (w1.getDay() + 6) % 7) / 7);
+      const w1 = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+      const isoWeek = 1 + Math.round(((d.getTime() - w1.getTime()) / 86400000 - 3 + (w1.getUTCDay() + 6) % 7) / 7);
 
       return {
         dateStr,
@@ -982,6 +982,7 @@ export function HungryBirdsDashboard() {
                         tick={{ fill: '#94a3b8', fontSize: isMobile ? 10 : 12 }}
                         axisLine={false}
                         tickLine={false}
+                        padding={{ top: 20, bottom: 24 }}
                         tickFormatter={(v: any) => (v < 0 ? '-£' : '£') + (Math.abs(v) >= 1000 ? (Math.abs(v) / 1000).toFixed(0) + 'k' : Math.abs(v))}
                         dx={-5}
                       />

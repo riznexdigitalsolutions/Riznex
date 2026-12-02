@@ -43,10 +43,11 @@ export function renderProfitBarLabel(color: string, negativeColor?: string) {
     const { x, y, width, height, value } = props
     if (value === undefined || value === null || value === 0) return null
     const isNeg = value < 0
+    const labelY = isNeg ? Math.max(y, y + height) + 14 : Math.min(y, y + height) - 6
     return (
       <text
         x={x + width / 2}
-        y={isNeg ? y + height + 14 : y - 6}
+        y={labelY}
         fill={isNeg && negativeColor ? negativeColor : color}
         textAnchor="middle"
         fontSize={11}

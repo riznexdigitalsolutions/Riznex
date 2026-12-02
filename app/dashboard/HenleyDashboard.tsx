@@ -426,71 +426,78 @@ export function HenleyDashboard({ is2025 = false }: { is2025?: boolean }) {
       const wSuppliers = weeklyMap[mapKey]?.suppliers || 0;
       
       const d = new Date(dateStr);
-      const endD = new Date(d);
-      endD.setDate(d.getDate() + 6);
-      endD.setHours(23, 59, 59, 999);
-      const formatD = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      // Use strict UTC week end so timestamps at 23:59:59.999Z (such as StaffWage.weekEnd)
+      // are never excluded in non-UTC browser timezones.
+      const endD = new Date(d.getTime() + 7 * 86400000 - 1);
+      const formatD = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
       
-      const w1 = new Date(d.getFullYear(), 0, 4);
-      const isoWeek = 1 + Math.round(((d.getTime() - w1.getTime()) / 86400000 - 3 + (w1.getDay() + 6) % 7) / 7);
+      const w1 = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+      const isoWeek = 1 + Math.round(((d.getTime() - w1.getTime()) / 86400000 - 3 + (w1.getUTCDay() + 6) % 7) / 7);
 
-      // --- Franchise Net Profit Breakdown (Matches Overview Card exactly) ---
-      // 1. Tasty Bun Net Profit
-      const tSales = weekSales.filter((s: any) => s.store?.includes('Tasty') || s.platform?.includes('Tasty'));
-      const tNetSales = tSales.reduce((sum: number, s: any) => sum + (s.netPaid || 0), 0);
-      
-      const tExp = (r?.expenses?.items || []).filter((e: any) => {
+      const inWeekExp = (r?.expenses?.items || []).filter((e: any) => {
         const ed = new Date(e.date);
         return ed >= d && ed <= endD;
-      }).reduce((sum: number, e: any) => {
-        const st = (e.store || '').toLowerCase();
-        if (st.includes('tasty')) return sum + (e.amount || 0);
-        if (st.includes('herbies')) return sum;
-        return sum + ((e.amount || 0) * 0.5);
-      }, 0);
-      
-      const tSupp = (r?.suppliers?.items || []).filter((s: any) => {
+      });
+      const inWeekSupp = (r?.suppliers?.items || []).filter((s: any) => {
         const sd = new Date(s.invoiceDate);
         return sd >= d && sd <= endD;
-      }).reduce((sum: number, s: any) => {
-        const f = s.supplier?.franchise || 'Combined';
-        if (f === 'Tasty Bun') return sum + (s.amount || 0);
-        if (f === 'Herbies Pizza') return sum;
-        return sum + ((s.amount || 0) * 0.5);
-      }, 0);
-      
-      const tastyBunProfit = Number((tNetSales - tExp - tSupp).toFixed(2));
-
-      // 2. Herbies Pizza Net Profit
-      const hSales = weekSales.filter((s: any) => !s.store?.includes('Tasty') && !s.platform?.includes('Tasty'));
-      const hNetSales = hSales.reduce((sum: number, s: any) => sum + (s.netPaid || 0), 0);
-      
-      const hExp = (r?.expenses?.items || []).filter((e: any) => {
-        const ed = new Date(e.date);
-        return ed >= d && ed <= endD;
-      }).reduce((sum: number, e: any) => {
-        const st = (e.store || '').toLowerCase();
-        if (st.includes('herbies')) return sum + (e.amount || 0);
-        if (st.includes('tasty')) return sum;
-        return sum + ((e.amount || 0) * 0.5);
-      }, 0);
-      
-      const hSupp = (r?.suppliers?.items || []).filter((s: any) => {
-        const sd = new Date(s.invoiceDate);
-        return sd >= d && sd <= endD;
-      }).reduce((sum: number, s: any) => {
-        const f = s.supplier?.franchise || 'Combined';
-        if (f === 'Herbies Pizza') return sum + (s.amount || 0);
-        if (f === 'Tasty Bun') return sum;
-        return sum + ((s.amount || 0) * 0.5);
-      }, 0);
-      
-      const hWages = (r?.expenses?.wages || []).filter((wg: any) => {
+      });
+      const wWages = (r?.expenses?.wages || []).filter((wg: any) => {
         const wd = new Date(wg.weekEnd);
         return wd >= d && wd <= endD;
       }).reduce((sum: number, wg: any) => sum + (wg.amount || 0), 0);
-      
-      const herbiesProfit = Number((hNetSales - hExp - hSupp - hWages).toFixed(2));
+
+      // --- Franchise Net Profit Breakdown (Matches Overview Card exactly) ---
+      let tastyBunProfit = 0;
+      let herbiesProfit = 0;
+
+      if (store === 'Herbies Pizza') {
+        // /api/reports has already filtered & split sales, expenses, suppliers, and wages for Herbies Pizza
+        const hExpAll = inWeekExp.reduce((sum: number, e: any) => sum + (e.amount || 0), 0);
+        const hSuppAll = inWeekSupp.reduce((sum: number, s: any) => sum + (s.amount || 0), 0);
+        herbiesProfit = Number((wNetPaid - hExpAll - hSuppAll - wWages).toFixed(2));
+      } else if (store === 'Tasty Bun') {
+        // /api/reports has already filtered & split sales, expenses, and suppliers for Tasty Bun (wages = 0)
+        const tExpAll = inWeekExp.reduce((sum: number, e: any) => sum + (e.amount || 0), 0);
+        const tSuppAll = inWeekSupp.reduce((sum: number, s: any) => sum + (s.amount || 0), 0);
+        tastyBunProfit = Number((wNetPaid - tExpAll - tSuppAll).toFixed(2));
+      } else {
+        // Combined view: allocate explicit items to their store and split Combined items 50/50
+        const tNetSales = weekSales
+          .filter((s: any) => s.store?.includes('Tasty') || s.platform?.includes('Tasty'))
+          .reduce((sum: number, s: any) => sum + (s.netPaid || 0), 0);
+        const tExp = inWeekExp.reduce((sum: number, e: any) => {
+          const st = (e.store || '').toLowerCase();
+          if (st.includes('tasty')) return sum + (e.amount || 0);
+          if (st.includes('herbies')) return sum;
+          return sum + ((e.amount || 0) * 0.5);
+        }, 0);
+        const tSupp = inWeekSupp.reduce((sum: number, s: any) => {
+          const f = s.supplier?.franchise || 'Combined';
+          if (f === 'Tasty Bun') return sum + (s.amount || 0);
+          if (f === 'Herbies Pizza') return sum;
+          return sum + ((s.amount || 0) * 0.5);
+        }, 0);
+        tastyBunProfit = Number((tNetSales - tExp - tSupp).toFixed(2));
+
+        const hNetSales = weekSales
+          .filter((s: any) => !s.store?.includes('Tasty') && !s.platform?.includes('Tasty'))
+          .reduce((sum: number, s: any) => sum + (s.netPaid || 0), 0);
+        const hExp = inWeekExp.reduce((sum: number, e: any) => {
+          const st = (e.store || '').toLowerCase();
+          if (st.includes('herbies')) return sum + (e.amount || 0);
+          if (st.includes('tasty')) return sum;
+          return sum + ((e.amount || 0) * 0.5);
+        }, 0);
+        const hSupp = inWeekSupp.reduce((sum: number, s: any) => {
+          const f = s.supplier?.franchise || 'Combined';
+          if (f === 'Herbies Pizza') return sum + (s.amount || 0);
+          if (f === 'Tasty Bun') return sum;
+          return sum + ((s.amount || 0) * 0.5);
+        }, 0);
+        herbiesProfit = Number((hNetSales - hExp - hSupp - wWages).toFixed(2));
+      }
+
       const totalNetProfit = Number((tastyBunProfit + herbiesProfit).toFixed(2));
 
       return {
@@ -1318,6 +1325,7 @@ export function HenleyDashboard({ is2025 = false }: { is2025?: boolean }) {
                           tick={{ fill: "#94a3b8", fontSize: isMobile ? 10 : 12 }} 
                           axisLine={false} 
                           tickLine={false} 
+                          padding={{ top: 20, bottom: 24 }}
                           tickFormatter={(v: any) => (v < 0 ? '-£' : '£') + (Math.abs(v) >= 1000 ? (Math.abs(v)/1000).toFixed(0) + 'k' : Math.abs(v))} 
                           dx={-5}
                         />

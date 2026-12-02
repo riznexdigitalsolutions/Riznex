@@ -209,7 +209,8 @@ export function HenleySuppliers() {
       
       const res = await fetch('/api/invoices', { method: 'POST', body: fd })
       if (res.status === 409) {
-        alert(`⚠️ Duplicate Invoice Detected for ${file.name}!\n\nThis exact invoice file has already been uploaded.`)
+        const err = await res.json().catch(() => null)
+        alert(`⚠️ Duplicate Invoice Detected for ${file.name}!\n\n${err?.error || 'This exact invoice file has already been uploaded.'}`)
         continue
       }
       if (!res.ok) {

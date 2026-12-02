@@ -298,7 +298,7 @@ export function HenleyExpensesDashboard() {
                       ...otherItems.map(o => ({ id: o.id, date: o.date, type: 'Other', name: o.subcategory || o.notes || o.category, store: o.store, amount: o.displayAmount || o.amount, color: 'text-slate-900 dark:text-white', bg: 'bg-emerald-500/10 border-slate-200 dark:border-[#E5B869]/20' }))
                     ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map((item, i) => (
                       <tr key={i} className="hover:bg-amber-500/10 dark:hover:bg-[#161b2c] transition-colors">
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-medium">{item.date ? new Date(item.date).toLocaleDateString('en-GB') : '-'}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-medium">{item.date ? new Date(item.date).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : '-'}</td>
                         <td className="px-4 py-3">
                           <span className={`text-[10px] px-2 py-0.5 rounded border font-bold ${item.bg} ${item.color}`}>
                             {item.type}

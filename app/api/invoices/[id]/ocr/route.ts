@@ -957,16 +957,25 @@ IMPORTANT:
         }
       }
     }
-    // Safeguard: Check if AI inverted day and month (e.g. 04/11 read as April 11 instead of November 4)
+    // Safeguard: Check if AI inverted day/month or misread supplier date compared to filename (e.g. "Nov 21" read as Nov 04)
     if (finalInvoiceDate && invoice.fileName) {
       const shortMonths = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-      const fnMatch = invoice.fileName.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*/i);
+      const fnMonthDayMatch = invoice.fileName.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s_-]+(\d{1,2})(?=[a-z]?(?:[\s_.-]|$))/i);
+      const fnMatch = fnMonthDayMatch || invoice.fileName.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*/i);
       if (fnMatch) {
         const fnMonthIndex = shortMonths.indexOf(fnMatch[1].toLowerCase());
         const extractedMonth = finalInvoiceDate.getUTCMonth();
         const extractedDay = finalInvoiceDate.getUTCDate();
-        
-        if (extractedMonth !== fnMonthIndex && extractedDay === fnMonthIndex + 1 && extractedMonth + 1 <= 31) {
+
+        if (invoice.type === 'supplier' && fnMonthDayMatch) {
+          const fnDay = parseInt(fnMonthDayMatch[2], 10);
+          if (fnMonthIndex !== -1 && fnDay >= 1 && fnDay <= 31 && (extractedMonth !== fnMonthIndex || extractedDay !== fnDay)) {
+            const correctedDate = new Date(Date.UTC(finalInvoiceDate.getUTCFullYear(), fnMonthIndex, fnDay, 12, 0, 0));
+            console.log(`[OCR SUPPLIER DATE AUTO-CORRECTION] Corrected ${finalInvoiceDate.toISOString()} to ${correctedDate.toISOString()} based on filename: ${invoice.fileName}`);
+            finalInvoiceDate = correctedDate;
+            if (ocrData) ocrData.invoiceDate = correctedDate.toISOString().split('T')[0];
+          }
+        } else if (extractedMonth !== fnMonthIndex && extractedDay === fnMonthIndex + 1 && extractedMonth + 1 <= 31) {
           const flippedDate = new Date(Date.UTC(finalInvoiceDate.getUTCFullYear(), fnMonthIndex, extractedMonth + 1, 12, 0, 0));
           console.log(`[OCR UK DATE AUTO-CORRECTION] Swapped inverted date from ${finalInvoiceDate.toISOString()} to ${flippedDate.toISOString()} based on filename: ${invoice.fileName}`);
           finalInvoiceDate = flippedDate;
